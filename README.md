@@ -1,4 +1,4 @@
-# crypto (`geisha-lang/crypto`)
+# crypto.gsa (`geisha-lang/crypto.gsa`)
 
 Pure-Geisha cryptographic primitives and binary/text encodings, portable across `native` (Linux / macOS / Windows), `wasm32`, and `js` with zero C FFI dependencies.
 
@@ -16,7 +16,7 @@ Add to your `geisha.toml`:
 
 ```toml
 [deps]
-crypto = { git = "github.com/geisha-lang/crypto", version = "0.1.0" }
+crypto = { git = "github.com/geisha-lang/crypto.gsa", version = "0.1.0" }
 ```
 
 ```geisha
