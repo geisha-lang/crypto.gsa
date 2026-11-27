@@ -1,0 +1,93 @@
+use crypto.{
+    Bytes, bytesLen, bytesGet, bytesFromString, bytesToString, bytesRepeat,
+    sha256Hex, sha256Bytes, sha256HexBytes,
+    hmacSha256Hex, hmacSha256Bytes, hmacSha256HexBytes,
+    constantTimeEq, constantTimeEqBytes,
+    hexEncode, hexEncodeUpper, hexEncodeBytes, hexEncodeBytesUpper, hexDecode, hexDecodeBytes,
+    base64Encode, base64Decode, base64EncodeBytes, base64DecodeBytes,
+    base64UrlEncode, base64UrlEncodeNoPad, base64UrlDecode,
+    base64UrlEncodeBytes, base64UrlEncodeBytesNoPad, base64UrlDecodeBytes
+}
+use std.result.{Ok, Err}
+use std.str.intToStr
+use sys.io.eprintLn
+use sys.proc.exit
+
+def assertEq(name: String, expected: String, actual: String): Void =
+    if (expected != actual) {
+        eprintLn("FAIL [" + name + "]: expected '" + expected + "', got '" + actual + "'");
+        exit(1)
+    } else ()
+
+def assertTrue(name: String, cond: Bool): Void =
+    if (!cond) {
+        eprintLn("FAIL [" + name + "]: expected true");
+        exit(1)
+    } else ()
+
+def main(): Void = {
+    // 1. SHA-256 (FIPS 180-4 vectors) — note "abc" digest contains a 0x00 byte!
+    assertEq("sha256_empty", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", sha256Hex(""));
+    assertEq("sha256_abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", sha256Hex("abc"));
+    let abcDig = sha256Bytes("abc");
+    assertEq("sha256_bytes_len", "32", intToStr(bytesLen(abcDig)));
+    assertEq("sha256_bytes_nul", "0", intToStr(bytesGet(abcDig, 29)));
+    assertEq("sha256_bytes_hex", sha256Hex("abc"), hexEncodeBytes(abcDig));
+    assertEq("sha256_hex_bytes", sha256Hex("abc"), sha256HexBytes(bytesFromString("abc")));
+
+    // 2. HMAC-SHA256 (RFC 4231 Test Cases 1, 2, 3, 6)
+    let key1 = bytesRepeat(11, 20);
+    assertEq("hmac_rfc4231_tc1", "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7", hmacSha256HexBytes(key1, bytesFromString("Hi There")));
+    assertEq("hmac_rfc4231_tc2", "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843", hmacSha256Hex("Jefe", "what do ya want for nothing?"));
+    let key3 = bytesRepeat(170, 20);
+    let data3 = bytesRepeat(221, 50);
+    assertEq("hmac_rfc4231_tc3", "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe", hmacSha256HexBytes(key3, data3));
+    // Test Case 6: key longer than 64-byte block size (131 bytes of 0xaa)
+    let key6 = bytesRepeat(170, 131);
+    assertEq("hmac_rfc4231_tc6", "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54", hmacSha256HexBytes(key6, bytesFromString("Test Using Larger Than Block-Size Key - Hash Key First")));
+    assertEq("hmac_bytes_roundtrip", hmacSha256Hex("secret", "msg"), hexEncodeBytes(hmacSha256Bytes("secret", "msg")));
+
+    // 3. Constant-time comparison
+    assertTrue("ct_eq_same", constantTimeEq("abcdef", "abcdef"));
+    assertTrue("ct_eq_diff", !constantTimeEq("abcdef", "abcdeg"));
+    assertTrue("ct_eq_len", !constantTimeEq("abc", "abcd"));
+    assertTrue("ct_eq_bytes", constantTimeEqBytes(abcDig, sha256Bytes("abc")));
+
+    // 4. Hex (RFC 4648 Section 10)
+    assertEq("hex_empty", "", hexEncode(""));
+    assertEq("hex_foobar", "666f6f626172", hexEncode("foobar"));
+    assertEq("hex_upper", "666F6F626172", hexEncodeUpper("foobar"));
+    assertEq("hex_decode_mixed", "foobar", match hexDecode("666F6f626172") { Ok(s) -> s, Err(e) -> "ERR:" + e });
+    assertEq("hex_bytes_nul", "00ff00", match hexDecodeBytes("00ff00") { Ok(bs) -> hexEncodeBytes(bs), Err(e) -> "ERR:" + e });
+    assertTrue("hex_decode_odd_err", match hexDecode("abc") { Ok(_) -> false, Err(_) -> true });
+    assertTrue("hex_decode_bad_char", match hexDecode("zzzz") { Ok(_) -> false, Err(_) -> true });
+
+    // 5. Base64 (RFC 4648 Section 10 test vectors)
+    assertEq("b64_0", "", base64Encode(""));
+    assertEq("b64_1", "Zg==", base64Encode("f"));
+    assertEq("b64_2", "Zm8=", base64Encode("fo"));
+    assertEq("b64_3", "Zm9v", base64Encode("foo"));
+    assertEq("b64_4", "Zm9vYg==", base64Encode("foob"));
+    assertEq("b64_5", "Zm9vYmE=", base64Encode("fooba"));
+    assertEq("b64_6", "Zm9vYmFy", base64Encode("foobar"));
+
+    assertEq("b64_dec_1", "f", match base64Decode("Zg==") { Ok(s) -> s, Err(e) -> "ERR:" + e });
+    assertEq("b64_dec_2", "fo", match base64Decode("Zm8=") { Ok(s) -> s, Err(e) -> "ERR:" + e });
+    assertEq("b64_dec_6", "foobar", match base64Decode("Zm9vYmFy") { Ok(s) -> s, Err(e) -> "ERR:" + e });
+    assertTrue("b64_dec_bad_len", match base64Decode("Zg=") { Ok(_) -> false, Err(_) -> true });
+    assertTrue("b64_dec_noncanon", match base64Decode("Zh==") { Ok(_) -> false, Err(_) -> true });
+    assertTrue("b64_dec_bad_char", match base64Decode("Zm9v!mFy") { Ok(_) -> false, Err(_) -> true });
+
+    // 6. Base64URL (bytes 0xfb, 0xff, 0xfe -> "+//+" in std vs "-__-" in url, plus NUL roundtrip)
+    let rawBin = match hexDecodeBytes("fbfffe") { Ok(bs) -> bs, Err(_) -> bytesRepeat(0, 0) };
+    assertEq("b64_std_bin", "+//+", base64EncodeBytes(rawBin));
+    assertEq("b64_url_bin", "-__-", base64UrlEncodeBytes(rawBin));
+    assertEq("b64_url_nopad", "Zm9vYg", base64UrlEncodeNoPad("foob"));
+    assertEq("b64_url_dec_nopad", "foob", match base64UrlDecode("Zm9vYg") { Ok(s) -> s, Err(e) -> "ERR:" + e });
+    assertEq("b64_url_dec_pad", "foob", match base64UrlDecode("Zm9vYg==") { Ok(s) -> s, Err(e) -> "ERR:" + e });
+    assertEq("b64_url_dec_bin", "fbfffe", match base64UrlDecodeBytes("-__-") { Ok(bs) -> hexEncodeBytes(bs), Err(e) -> "ERR:" + e });
+    let nulRound = match base64DecodeBytes(base64EncodeBytes(abcDig)) { Ok(bs) -> hexEncodeBytes(bs), Err(e) -> "ERR:" + e };
+    assertEq("b64_nul_roundtrip", sha256Hex("abc"), nulRound);
+
+    printLn("crypto: all tests passed")
+}
