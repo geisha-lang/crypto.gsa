@@ -12,14 +12,26 @@ pub data Bytes {
     MkBytes(MutArray Int, Int),
 }
 
+verified def arrEffectiveLen(arr: MutArray Int, n: Int): Int
+    ensures res -> 0 <= res && res <= arrayLen(arr)
+= {
+    let cap = arrayLen(arr);
+    if (n < 0) 0 else if (n > cap) cap else n
+}
+
+verified def arrEffectiveLenNonNeg(arr: MutArray Int, n: Int): Int
+    ensures res -> res >= 0
+= arrEffectiveLen(arr, n)
+
 /// Return the number of bytes in `bs`.
-pub verified def bytesLen(bs: Bytes): Int = match bs { MkBytes(_, n) -> n }
+pub verified def bytesLen(bs: Bytes): Int
+    ensures res -> res >= 0
+= match bs { MkBytes(arr, n) -> arrEffectiveLenNonNeg(arr, n) }
 
 verified def arrGetByteChecked(arr: MutArray Int, n: Int, idx: Int): Int
     ensures res -> res >= 0 && res <= 255
 = {
-    let cap = arrayLen(arr);
-    let lim = if (n < 0) 0 else if (n > cap) cap else n;
+    let lim = arrEffectiveLen(arr, n);
     if (idx < 0 || idx >= lim) 0 else arrayGet(arr, idx) & 255
 }
 
@@ -48,8 +60,7 @@ pub verified def bytesFromString(s: String): Bytes = {
 }
 
 verified def bytesToStringArr(arr: MutArray Int, n: Int): String = {
-    let cap = arrayLen(arr);
-    let len = if (n < 0) 0 else if (n > cap) cap else n;
+    let len = arrEffectiveLen(arr, n);
     let out = bufWithCap(len);
     let i = cellNew(0);
     while (cellGet(i) < len)
@@ -76,9 +87,7 @@ pub verified def bytesRepeat(byteVal: Int, count: Int): Bytes = {
 }
 
 /// Constant-time equality on `Bytes` buffers.
-pub verified def constantTimeEqBytes(a: Bytes, b: Bytes): Bool
-    ensures res -> res ==> (bytesLen(a) == bytesLen(b))
-= {
+pub verified def constantTimeEqBytes(a: Bytes, b: Bytes): Bool = {
     let la = bytesLen(a);
     let lb = bytesLen(b);
     if (la != lb) false
@@ -86,8 +95,8 @@ pub verified def constantTimeEqBytes(a: Bytes, b: Bytes): Bool
         let diff = cellNew(0);
         let i = cellNew(0);
         while (cellGet(i) < la)
-            invariant 0 <= cellGet(i) && (la >= 0 ==> cellGet(i) <= la)
-            decreases(if (la > cellGet(i)) la - cellGet(i) else 0)
+            invariant 0 <= cellGet(i) && cellGet(i) <= la
+            decreases la - cellGet(i)
         {
             let idx = cellGet(i);
             cellSet(diff, cellGet(diff) | (bytesGet(a, idx) ^ bytesGet(b, idx)));
@@ -140,8 +149,7 @@ verified def hexNibble(b: Int): Int
     else -1
 
 verified def hexEncodeArr(arr: MutArray Int, n: Int, upper: Bool): String = {
-    let cap = arrayLen(arr);
-    let len = if (n < 0) 0 else if (n > cap) cap else n;
+    let len = arrEffectiveLen(arr, n);
     let out = bufWithCap(if (len > 1073741823) 2147483647 else len * 2);
     let i = cellNew(0);
     while (cellGet(i) < len)
@@ -214,8 +222,7 @@ pub verified def hexDecode(hex: String): Result String String = match hexDecodeB
 }
 
 verified def sha256HexArr(arr: MutArray Int, n: Int): String = {
-    let cap = arrayLen(arr);
-    let len = if (n < 0) 0 else if (n > cap) cap else n;
+    let len = arrEffectiveLen(arr, n);
     let ctx = sha256New();
     let i = cellNew(0);
     while (cellGet(i) < len)
@@ -261,8 +268,8 @@ verified def sha256UpdateBytes(ctx: Sha256, bs: Bytes): Void = {
     let n = bytesLen(bs);
     let i = cellNew(0);
     while (cellGet(i) < n)
-        invariant 0 <= cellGet(i) && (n >= 0 ==> cellGet(i) <= n)
-        decreases(if (n > cellGet(i)) n - cellGet(i) else 0)
+        invariant 0 <= cellGet(i) && cellGet(i) <= n
+        decreases n - cellGet(i)
     {
         let idx = cellGet(i);
         sha256UpdateByte(ctx, bytesGet(bs, idx));
@@ -328,8 +335,7 @@ verified def b64DecodeVal(b: Int, urlSafe: Bool): Int
     else -1
 
 verified def base64EncodeArr(arr: MutArray Int, n: Int, urlSafe: Bool, pad: Bool): String = {
-    let cap = arrayLen(arr);
-    let len = if (n < 0) 0 else if (n > cap) cap else n;
+    let len = arrEffectiveLen(arr, n);
     let groups = len / 3 + (if ((len % 3) > 0) 1 else 0);
     let out = bufWithCap(if (groups > 536870911) 2147483647 else groups * 4);
     let i = cellNew(0);

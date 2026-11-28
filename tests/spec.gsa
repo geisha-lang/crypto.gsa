@@ -1,5 +1,5 @@
 use crypto.{
-    Bytes, bytesLen, bytesGet, bytesFromString, bytesToString, bytesRepeat,
+    Bytes, MkBytes, bytesLen, bytesGet, bytesFromString, bytesToString, bytesRepeat,
     sha256Hex, sha256Bytes, sha256HexBytes,
     hmacSha256Hex, hmacSha256Bytes, hmacSha256HexBytes,
     constantTimeEq, constantTimeEqBytes,
@@ -101,6 +101,29 @@ def main(): Void = {
     assertEq("b64_2byte", "AAE=", match hexDecodeBytes("0001") { Ok(bs) -> base64EncodeBytes(bs), Err(_) -> "" });
     assertTrue("ct_eq_empty", constantTimeEq("", ""));
     assertTrue("ct_eq_bytes_empty", constantTimeEqBytes(bytesRepeat(0, 0), bytesRepeat(1, 0)));
+
+    // 8. Effective-length consistency for manually constructed MkBytes(arr, n)
+    let overBytes = MkBytes(arrayNew(1, 0), 2);
+    let canon1 = bytesRepeat(0, 1);
+    assertEq("over_bytes_len", "1", intToStr(bytesLen(overBytes)));
+    assertEq("over_bytes_str", bytesToString(canon1), bytesToString(overBytes));
+    assertTrue("over_bytes_ct_eq_1", constantTimeEqBytes(overBytes, canon1));
+    assertTrue("over_bytes_ct_ne_2", !constantTimeEqBytes(overBytes, bytesRepeat(0, 2)));
+    assertEq("over_bytes_hex", "00", hexEncodeBytes(overBytes));
+    assertEq("over_bytes_sha256", sha256HexBytes(canon1), sha256HexBytes(overBytes));
+    assertEq("over_bytes_hmac", hmacSha256HexBytes(canon1, canon1), hmacSha256HexBytes(overBytes, overBytes));
+    assertEq("over_bytes_b64", "AA==", base64EncodeBytes(overBytes));
+
+    let negBytes = MkBytes(arrayNew(2, 0), -1);
+    let canon0 = bytesRepeat(0, 0);
+    assertEq("neg_bytes_len", "0", intToStr(bytesLen(negBytes)));
+    assertEq("neg_bytes_str", "", bytesToString(negBytes));
+    assertTrue("neg_bytes_ct_eq_0", constantTimeEqBytes(negBytes, canon0));
+    assertTrue("neg_bytes_ct_ne_1", !constantTimeEqBytes(negBytes, canon1));
+    assertEq("neg_bytes_hex", "", hexEncodeBytes(negBytes));
+    assertEq("neg_bytes_sha256", sha256Hex(""), sha256HexBytes(negBytes));
+    assertEq("neg_bytes_hmac", hmacSha256Hex("", ""), hmacSha256HexBytes(negBytes, negBytes));
+    assertEq("neg_bytes_b64", "", base64EncodeBytes(negBytes));
 
     printLn("crypto: all tests passed")
 }
