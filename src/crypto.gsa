@@ -5,7 +5,7 @@
 
 use std.result.{Result, Ok, Err}
 use std.buf.{bufWithCap, bufPushByte, bufToString}
-use std.sha256.{sha256New, sha256Update, sha256UpdateByte, sha256FinishHex, sha256Hex as sha256HexImpl}
+use std.sha256.{Sha256, sha256New, sha256Update, sha256UpdateByte, sha256FinishHex, sha256Hex as sha256HexImpl}
 
 /// Binary-safe byte sequence (each element is an unsigned byte `0..255`; safe for `0x00` NUL bytes).
 pub data Bytes {
@@ -13,19 +13,33 @@ pub data Bytes {
 }
 
 /// Return the number of bytes in `bs`.
-pub def bytesLen(bs: Bytes): Int = match bs { MkBytes(_, n) -> n }
+pub verified def bytesLen(bs: Bytes): Int = match bs { MkBytes(_, n) -> n }
+
+verified def arrGetByteChecked(arr: MutArray Int, n: Int, idx: Int): Int
+    ensures res -> res >= 0 && res <= 255
+= {
+    let cap = arrayLen(arr);
+    let lim = if (n < 0) 0 else if (n > cap) cap else n;
+    if (idx < 0 || idx >= lim) 0 else arrayGet(arr, idx) & 255
+}
 
 /// Return the byte at `idx` (`0..255`), or `0` if out of bounds.
-pub def bytesGet(bs: Bytes, idx: Int): Int = match bs {
-    MkBytes(arr, n) -> if (idx < 0 || idx >= n) 0 else arrayGet(arr, idx) & 255,
+pub verified def bytesGet(bs: Bytes, idx: Int): Int
+    ensures res -> res >= 0 && res <= 255
+= match bs {
+    MkBytes(arr, n) -> arrGetByteChecked(arr, n, idx),
 }
 
 /// Convert a UTF-8 `String` into a `Bytes` buffer.
-pub def bytesFromString(s: String): Bytes = {
+pub verified def bytesFromString(s: String): Bytes = {
     let n = strLen(s);
     let arr = arrayNew(n, 0);
     let i = cellNew(0);
-    while (cellGet(i) < n) {
+    while (cellGet(i) < n)
+        invariant 0 <= cellGet(i) && cellGet(i) <= n
+        invariant arrayLen(arr) == n
+        decreases n - cellGet(i)
+    {
         let idx = cellGet(i);
         arraySet(arr, idx, strByteAt(s, idx) & 255);
         cellSet(i, idx + 1)
@@ -33,36 +47,48 @@ pub def bytesFromString(s: String): Bytes = {
     MkBytes(arr, n)
 }
 
+verified def bytesToStringArr(arr: MutArray Int, n: Int): String = {
+    let cap = arrayLen(arr);
+    let len = if (n < 0) 0 else if (n > cap) cap else n;
+    let out = bufWithCap(len);
+    let i = cellNew(0);
+    while (cellGet(i) < len)
+        invariant 0 <= cellGet(i) && cellGet(i) <= len
+        decreases len - cellGet(i)
+    {
+        let idx = cellGet(i);
+        bufPushByte(out, arrayGet(arr, idx) & 255);
+        cellSet(i, idx + 1)
+    };
+    bufToString(out)
+}
+
 /// Convert a `Bytes` buffer into a `String` (note: Geisha strings are NUL-terminated; use `Bytes` for binary data containing `0x00`).
-pub def bytesToString(bs: Bytes): String = match bs {
-    MkBytes(arr, n) -> {
-        let out = bufWithCap(n);
-        let i = cellNew(0);
-        while (cellGet(i) < n) {
-            let idx = cellGet(i);
-            bufPushByte(out, arrayGet(arr, idx) & 255);
-            cellSet(i, idx + 1)
-        };
-        bufToString(out)
-    },
+pub verified def bytesToString(bs: Bytes): String = match bs {
+    MkBytes(arr, n) -> bytesToStringArr(arr, n),
 }
 
 /// Create a `Bytes` buffer of length `count` filled with `byteVal & 255`.
-pub def bytesRepeat(byteVal: Int, count: Int): Bytes = {
+pub verified def bytesRepeat(byteVal: Int, count: Int): Bytes = {
     let n = if (count < 0) 0 else count;
     let arr = arrayNew(n, byteVal & 255);
     MkBytes(arr, n)
 }
 
 /// Constant-time equality on `Bytes` buffers.
-pub def constantTimeEqBytes(a: Bytes, b: Bytes): Bool = {
+pub verified def constantTimeEqBytes(a: Bytes, b: Bytes): Bool
+    ensures res -> res ==> (bytesLen(a) == bytesLen(b))
+= {
     let la = bytesLen(a);
     let lb = bytesLen(b);
     if (la != lb) false
     else {
         let diff = cellNew(0);
         let i = cellNew(0);
-        while (cellGet(i) < la) {
+        while (cellGet(i) < la)
+            invariant 0 <= cellGet(i) && (la >= 0 ==> cellGet(i) <= la)
+            decreases(if (la > cellGet(i)) la - cellGet(i) else 0)
+        {
             let idx = cellGet(i);
             cellSet(diff, cellGet(diff) | (bytesGet(a, idx) ^ bytesGet(b, idx)));
             cellSet(i, idx + 1)
@@ -72,14 +98,19 @@ pub def constantTimeEqBytes(a: Bytes, b: Bytes): Bool = {
 }
 
 /// Constant-time string comparison to avoid timing side channels when verifying hex/Base64 MACs.
-pub def constantTimeEq(a: String, b: String): Bool = {
+pub verified def constantTimeEq(a: String, b: String): Bool
+    ensures res -> res ==> (strLen(a) == strLen(b))
+= {
     let la = strLen(a);
     let lb = strLen(b);
     if (la != lb) false
     else {
         let diff = cellNew(0);
         let i = cellNew(0);
-        while (cellGet(i) < la) {
+        while (cellGet(i) < la)
+            invariant 0 <= cellGet(i) && cellGet(i) <= la
+            decreases la - cellGet(i)
+        {
             let idx = cellGet(i);
             cellSet(diff, cellGet(diff) | (strByteAt(a, idx) ^ strByteAt(b, idx)));
             cellSet(i, idx + 1)
@@ -88,58 +119,67 @@ pub def constantTimeEq(a: String, b: String): Bool = {
     }
 }
 
-def hexLowerDigit(nib: Int): Int =
+verified def hexLowerDigit(nib: Int): Int
+    requires nib >= 0 && nib <= 15
+    ensures res -> (res >= 48 && res <= 57) || (res >= 97 && res <= 102)
+=
     if (nib < 10) 48 + nib else 87 + nib
 
-def hexUpperDigit(nib: Int): Int =
+verified def hexUpperDigit(nib: Int): Int
+    requires nib >= 0 && nib <= 15
+    ensures res -> (res >= 48 && res <= 57) || (res >= 65 && res <= 70)
+=
     if (nib < 10) 48 + nib else 55 + nib
 
-def hexNibble(b: Int): Int =
+verified def hexNibble(b: Int): Int
+    ensures res -> res >= -1 && res <= 15
+=
     if (b >= 48 && b <= 57) b - 48
     else if (b >= 97 && b <= 102) b - 87
     else if (b >= 65 && b <= 70) b - 55
     else -1
 
-/// Encode binary `Bytes` as lowercase hexadecimal (`0-9a-f`).
-pub def hexEncodeBytes(bs: Bytes): String = match bs {
-    MkBytes(arr, n) -> {
-        let out = bufWithCap(n * 2);
-        let i = cellNew(0);
-        while (cellGet(i) < n) {
-            let idx = cellGet(i);
-            let b = arrayGet(arr, idx) & 255;
+verified def hexEncodeArr(arr: MutArray Int, n: Int, upper: Bool): String = {
+    let cap = arrayLen(arr);
+    let len = if (n < 0) 0 else if (n > cap) cap else n;
+    let out = bufWithCap(if (len > 1073741823) 2147483647 else len * 2);
+    let i = cellNew(0);
+    while (cellGet(i) < len)
+        invariant 0 <= cellGet(i) && cellGet(i) <= len
+        decreases len - cellGet(i)
+    {
+        let idx = cellGet(i);
+        let b = arrayGet(arr, idx) & 255;
+        if (upper) {
+            bufPushByte(out, hexUpperDigit((b >>> 4) & 15));
+            bufPushByte(out, hexUpperDigit(b & 15))
+        } else {
             bufPushByte(out, hexLowerDigit((b >>> 4) & 15));
-            bufPushByte(out, hexLowerDigit(b & 15));
-            cellSet(i, idx + 1)
+            bufPushByte(out, hexLowerDigit(b & 15))
         };
-        bufToString(out)
-    },
+        cellSet(i, idx + 1)
+    };
+    bufToString(out)
+}
+
+/// Encode binary `Bytes` as lowercase hexadecimal (`0-9a-f`).
+pub verified def hexEncodeBytes(bs: Bytes): String = match bs {
+    MkBytes(arr, n) -> hexEncodeArr(arr, n, false),
 }
 
 /// Encode binary `Bytes` as uppercase hexadecimal (`0-9A-F`).
-pub def hexEncodeBytesUpper(bs: Bytes): String = match bs {
-    MkBytes(arr, n) -> {
-        let out = bufWithCap(n * 2);
-        let i = cellNew(0);
-        while (cellGet(i) < n) {
-            let idx = cellGet(i);
-            let b = arrayGet(arr, idx) & 255;
-            bufPushByte(out, hexUpperDigit((b >>> 4) & 15));
-            bufPushByte(out, hexUpperDigit(b & 15));
-            cellSet(i, idx + 1)
-        };
-        bufToString(out)
-    },
+pub verified def hexEncodeBytesUpper(bs: Bytes): String = match bs {
+    MkBytes(arr, n) -> hexEncodeArr(arr, n, true),
 }
 
 /// Encode a `String` as lowercase hexadecimal (`0-9a-f`).
-pub def hexEncode(input: String): String = hexEncodeBytes(bytesFromString(input))
+pub verified def hexEncode(input: String): String = hexEncodeBytes(bytesFromString(input))
 
 /// Encode a `String` as uppercase hexadecimal (`0-9A-F`).
-pub def hexEncodeUpper(input: String): String = hexEncodeBytesUpper(bytesFromString(input))
+pub verified def hexEncodeUpper(input: String): String = hexEncodeBytesUpper(bytesFromString(input))
 
 /// Decode a hexadecimal string (case-insensitive) into binary-safe `Bytes`.
-pub def hexDecodeBytes(hex: String): Result Bytes String = {
+pub verified def hexDecodeBytes(hex: String): Result Bytes String = {
     let n = strLen(hex);
     if ((n & 1) != 0) Err("hexDecode: odd input length")
     else {
@@ -147,16 +187,20 @@ pub def hexDecodeBytes(hex: String): Result Bytes String = {
         let arr = arrayNew(outLen, 0);
         let i = cellNew(0);
         let errOpt = cellNew(false);
-        while (cellGet(i) < n && !cellGet(errOpt)) {
+        while (cellGet(i) < n && !cellGet(errOpt))
+            invariant 0 <= cellGet(i) && cellGet(i) <= n && (cellGet(i) & 1) == 0
+            invariant arrayLen(arr) == outLen
+            decreases n - cellGet(i)
+        {
             let idx = cellGet(i);
             let hi = hexNibble(strByteAt(hex, idx));
             let lo = hexNibble(strByteAt(hex, idx + 1));
             if (hi < 0 || lo < 0) {
                 cellSet(errOpt, true)
             } else {
-                arraySet(arr, idx / 2, (hi << 4) | lo);
-                cellSet(i, idx + 2)
-            }
+                arraySet(arr, idx / 2, (hi << 4) | lo)
+            };
+            cellSet(i, idx + 2)
         };
         if (cellGet(errOpt)) Err("hexDecode: invalid hex character")
         else Ok(MkBytes(arr, outLen))
@@ -164,37 +208,70 @@ pub def hexDecodeBytes(hex: String): Result Bytes String = {
 }
 
 /// Decode a hexadecimal string (case-insensitive) into a `String`.
-pub def hexDecode(hex: String): Result String String = match hexDecodeBytes(hex) {
+pub verified def hexDecode(hex: String): Result String String = match hexDecodeBytes(hex) {
     Ok(bs) -> Ok(bytesToString(bs)),
     Err(e) -> Err(e),
 }
 
+verified def sha256HexArr(arr: MutArray Int, n: Int): String = {
+    let cap = arrayLen(arr);
+    let len = if (n < 0) 0 else if (n > cap) cap else n;
+    let ctx = sha256New();
+    let i = cellNew(0);
+    while (cellGet(i) < len)
+        invariant 0 <= cellGet(i) && cellGet(i) <= len
+        decreases len - cellGet(i)
+    {
+        let idx = cellGet(i);
+        sha256UpdateByte(ctx, arrayGet(arr, idx) & 255);
+        cellSet(i, idx + 1)
+    };
+    sha256FinishHex(ctx)
+}
+
 /// Compute FIPS 180-4 SHA-256 of binary `Bytes`, returning a 64-character lowercase hex string.
-pub def sha256HexBytes(input: Bytes): String = match input {
-    MkBytes(arr, n) -> {
-        let ctx = sha256New();
-        let i = cellNew(0);
-        while (cellGet(i) < n) {
-            let idx = cellGet(i);
-            sha256UpdateByte(ctx, arrayGet(arr, idx) & 255);
-            cellSet(i, idx + 1)
-        };
-        sha256FinishHex(ctx)
-    },
+pub verified def sha256HexBytes(input: Bytes): String = match input {
+    MkBytes(arr, n) -> sha256HexArr(arr, n),
 }
 
 /// Compute the FIPS 180-4 SHA-256 digest of `input` as a 64-character lowercase hex string.
-pub def sha256Hex(input: String): String = sha256HexImpl(input)
+pub verified def sha256Hex(input: String): String = sha256HexImpl(input)
 
 /// Compute the FIPS 180-4 SHA-256 digest of `input` as binary-safe 32-byte `Bytes`.
-pub def sha256Bytes(input: String): Bytes =
+pub verified def sha256Bytes(input: String): Bytes =
     match hexDecodeBytes(sha256HexImpl(input)) {
         Ok(raw) -> raw,
         Err(_) -> MkBytes(arrayNew(0, 0), 0),
     }
 
+verified def sha256UpdatePad(ctx: Sha256, keyBytes: Bytes, keyLen: Int, padByte: Int): Void = {
+    let i = cellNew(0);
+    while (cellGet(i) < 64)
+        invariant 0 <= cellGet(i) && cellGet(i) <= 64
+        decreases 64 - cellGet(i)
+    {
+        let idx = cellGet(i);
+        let kb = if (idx < keyLen) bytesGet(keyBytes, idx) else 0;
+        sha256UpdateByte(ctx, kb ^ padByte);
+        cellSet(i, idx + 1)
+    }
+}
+
+verified def sha256UpdateBytes(ctx: Sha256, bs: Bytes): Void = {
+    let n = bytesLen(bs);
+    let i = cellNew(0);
+    while (cellGet(i) < n)
+        invariant 0 <= cellGet(i) && (n >= 0 ==> cellGet(i) <= n)
+        decreases(if (n > cellGet(i)) n - cellGet(i) else 0)
+    {
+        let idx = cellGet(i);
+        sha256UpdateByte(ctx, bytesGet(bs, idx));
+        cellSet(i, idx + 1)
+    }
+}
+
 /// Compute RFC 2104 HMAC-SHA256 of binary `message` using binary `key`, returning a 64-character lowercase hex string.
-pub def hmacSha256HexBytes(key: Bytes, message: Bytes): String = {
+pub verified def hmacSha256HexBytes(key: Bytes, message: Bytes): String = {
     let keyBytes = if (bytesLen(key) > 64) {
         match hexDecodeBytes(sha256HexBytes(key)) {
             Ok(raw) -> raw,
@@ -204,62 +281,43 @@ pub def hmacSha256HexBytes(key: Bytes, message: Bytes): String = {
     let keyLen = bytesLen(keyBytes);
 
     let inner = sha256New();
-    let i = cellNew(0);
-    while (cellGet(i) < 64) {
-        let idx = cellGet(i);
-        let kb = if (idx < keyLen) bytesGet(keyBytes, idx) else 0;
-        sha256UpdateByte(inner, kb ^ 54);
-        cellSet(i, idx + 1)
-    };
-    let msgLen = bytesLen(message);
-    let mi = cellNew(0);
-    while (cellGet(mi) < msgLen) {
-        let idx = cellGet(mi);
-        sha256UpdateByte(inner, bytesGet(message, idx));
-        cellSet(mi, idx + 1)
-    };
+    sha256UpdatePad(inner, keyBytes, keyLen, 54);
+    sha256UpdateBytes(inner, message);
     let innerDigest = match hexDecodeBytes(sha256FinishHex(inner)) {
         Ok(raw) -> raw,
         Err(_) -> MkBytes(arrayNew(0, 0), 0),
     };
 
     let outer = sha256New();
-    let j = cellNew(0);
-    while (cellGet(j) < 64) {
-        let idx = cellGet(j);
-        let kb = if (idx < keyLen) bytesGet(keyBytes, idx) else 0;
-        sha256UpdateByte(outer, kb ^ 92);
-        cellSet(j, idx + 1)
-    };
-    let di = cellNew(0);
-    let dlen = bytesLen(innerDigest);
-    while (cellGet(di) < dlen) {
-        let idx = cellGet(di);
-        sha256UpdateByte(outer, bytesGet(innerDigest, idx));
-        cellSet(di, idx + 1)
-    };
+    sha256UpdatePad(outer, keyBytes, keyLen, 92);
+    sha256UpdateBytes(outer, innerDigest);
     sha256FinishHex(outer)
 }
 
 /// Compute RFC 2104 HMAC-SHA256 of `message` using `key`, returning a 64-character lowercase hex string.
-pub def hmacSha256Hex(key: String, message: String): String =
+pub verified def hmacSha256Hex(key: String, message: String): String =
     hmacSha256HexBytes(bytesFromString(key), bytesFromString(message))
 
 /// Compute RFC 2104 HMAC-SHA256 of `message` using `key`, returning binary-safe 32-byte `Bytes`.
-pub def hmacSha256Bytes(key: String, message: String): Bytes =
+pub verified def hmacSha256Bytes(key: String, message: String): Bytes =
     match hexDecodeBytes(hmacSha256Hex(key, message)) {
         Ok(raw) -> raw,
         Err(_) -> MkBytes(arrayNew(0, 0), 0),
     }
 
-def b64AlphabetByte(idx: Int, urlSafe: Bool): Int =
+verified def b64AlphabetByte(idx: Int, urlSafe: Bool): Int
+    requires idx >= 0 && idx < 64
+    ensures res -> res >= 0 && res <= 127
+=
     if (idx < 26) 65 + idx
     else if (idx < 52) 97 + (idx - 26)
     else if (idx < 62) 48 + (idx - 52)
     else if (idx == 62) (if (urlSafe) 45 else 43)
     else (if (urlSafe) 95 else 47)
 
-def b64DecodeVal(b: Int, urlSafe: Bool): Int =
+verified def b64DecodeVal(b: Int, urlSafe: Bool): Int
+    ensures res -> res >= -1 && res <= 63
+=
     if (b >= 65 && b <= 90) b - 65
     else if (b >= 97 && b <= 122) b - 97 + 26
     else if (b >= 48 && b <= 57) b - 48 + 52
@@ -269,45 +327,53 @@ def b64DecodeVal(b: Int, urlSafe: Bool): Int =
     else if (!urlSafe && b == 47) 63
     else -1
 
-def base64EncodeBytesCore(bs: Bytes, urlSafe: Bool, pad: Bool): String = match bs {
-    MkBytes(arr, n) -> {
-        let out = bufWithCap(((n + 2) / 3) * 4);
-        let i = cellNew(0);
-        while (cellGet(i) + 3 <= n) {
-            let idx = cellGet(i);
-            let b0 = arrayGet(arr, idx) & 255;
-            let b1 = arrayGet(arr, idx + 1) & 255;
-            let b2 = arrayGet(arr, idx + 2) & 255;
-            let triple = (b0 << 16) | (b1 << 8) | b2;
-            bufPushByte(out, b64AlphabetByte((triple >>> 18) & 63, urlSafe));
-            bufPushByte(out, b64AlphabetByte((triple >>> 12) & 63, urlSafe));
-            bufPushByte(out, b64AlphabetByte((triple >>> 6) & 63, urlSafe));
-            bufPushByte(out, b64AlphabetByte(triple & 63, urlSafe));
-            cellSet(i, idx + 3)
-        };
-        let rem = n - cellGet(i);
-        if (rem == 1) {
-            let b0 = arrayGet(arr, cellGet(i)) & 255;
-            bufPushByte(out, b64AlphabetByte((b0 >>> 2) & 63, urlSafe));
-            bufPushByte(out, b64AlphabetByte((b0 & 3) << 4, urlSafe));
-            if (pad) {
-                bufPushByte(out, 61);
-                bufPushByte(out, 61)
-            } else ()
-        } else if (rem == 2) {
-            let idx = cellGet(i);
-            let b0 = arrayGet(arr, idx) & 255;
-            let b1 = arrayGet(arr, idx + 1) & 255;
-            bufPushByte(out, b64AlphabetByte((b0 >>> 2) & 63, urlSafe));
-            bufPushByte(out, b64AlphabetByte(((b0 & 3) << 4) | ((b1 >>> 4) & 15), urlSafe));
-            bufPushByte(out, b64AlphabetByte((b1 & 15) << 2, urlSafe));
-            if (pad) bufPushByte(out, 61) else ()
-        } else ();
-        bufToString(out)
-    },
+verified def base64EncodeArr(arr: MutArray Int, n: Int, urlSafe: Bool, pad: Bool): String = {
+    let cap = arrayLen(arr);
+    let len = if (n < 0) 0 else if (n > cap) cap else n;
+    let groups = len / 3 + (if ((len % 3) > 0) 1 else 0);
+    let out = bufWithCap(if (groups > 536870911) 2147483647 else groups * 4);
+    let i = cellNew(0);
+    while (cellGet(i) <= len - 3)
+        invariant 0 <= cellGet(i) && cellGet(i) <= len
+        decreases len - cellGet(i)
+    {
+        let idx = cellGet(i);
+        let b0 = arrayGet(arr, idx) & 255;
+        let b1 = arrayGet(arr, idx + 1) & 255;
+        let b2 = arrayGet(arr, idx + 2) & 255;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        bufPushByte(out, b64AlphabetByte((triple >>> 18) & 63, urlSafe));
+        bufPushByte(out, b64AlphabetByte((triple >>> 12) & 63, urlSafe));
+        bufPushByte(out, b64AlphabetByte((triple >>> 6) & 63, urlSafe));
+        bufPushByte(out, b64AlphabetByte(triple & 63, urlSafe));
+        cellSet(i, idx + 3)
+    };
+    let rem = len - cellGet(i);
+    if (rem == 1) {
+        let b0 = arrayGet(arr, cellGet(i)) & 255;
+        bufPushByte(out, b64AlphabetByte((b0 >>> 2) & 63, urlSafe));
+        bufPushByte(out, b64AlphabetByte((b0 & 3) << 4, urlSafe));
+        if (pad) {
+            bufPushByte(out, 61);
+            bufPushByte(out, 61)
+        } else ()
+    } else if (rem == 2) {
+        let idx = cellGet(i);
+        let b0 = arrayGet(arr, idx) & 255;
+        let b1 = arrayGet(arr, idx + 1) & 255;
+        bufPushByte(out, b64AlphabetByte((b0 >>> 2) & 63, urlSafe));
+        bufPushByte(out, b64AlphabetByte(((b0 & 3) << 4) | ((b1 >>> 4) & 15), urlSafe));
+        bufPushByte(out, b64AlphabetByte((b1 & 15) << 2, urlSafe));
+        if (pad) bufPushByte(out, 61) else ()
+    } else ();
+    bufToString(out)
 }
 
-def base64DecodeBytesCore(input: String, urlSafe: Bool, allowUnpadded: Bool): Result Bytes String = {
+verified def base64EncodeBytesCore(bs: Bytes, urlSafe: Bool, pad: Bool): String = match bs {
+    MkBytes(arr, n) -> base64EncodeArr(arr, n, urlSafe, pad),
+}
+
+verified def base64DecodeBytesCore(input: String, urlSafe: Bool, allowUnpadded: Bool): Result Bytes String = {
     let n = strLen(input);
     if (n == 0) Ok(MkBytes(arrayNew(0, 0), 0))
     else {
@@ -329,45 +395,46 @@ def base64DecodeBytesCore(input: String, urlSafe: Bool, allowUnpadded: Bool): Re
         if (badLen) {
             Err("base64Decode: invalid input length")
         } else {
-            let outCap = (dataLen * 3) / 4;
+            let outCap = (dataLen / 4) * 3 + ((dataLen % 4) * 3) / 4;
             let arr = arrayNew(outCap, 0);
             let outPos = cellNew(0);
             let i = cellNew(0);
-            let failed = cellNew(false);
-            let failMsg = cellNew("");
+            let errCode = cellNew(0); // 0 = ok, 1 = invalid char, 2 = non-canonical, 3 = invalid trailing quantum
 
-            while (cellGet(i) + 4 <= dataLen && !cellGet(failed)) {
+            while (cellGet(i) <= dataLen - 4 && cellGet(errCode) == 0)
+                invariant 0 <= cellGet(i) && cellGet(i) <= dataLen && (cellGet(i) % 4) == 0
+                invariant cellGet(errCode) == 0 ==> cellGet(outPos) == (cellGet(i) / 4) * 3
+                invariant arrayLen(arr) == outCap
+                decreases dataLen - cellGet(i)
+            {
                 let idx = cellGet(i);
                 let v0 = b64DecodeVal(strByteAt(input, idx), urlSafe);
                 let v1 = b64DecodeVal(strByteAt(input, idx + 1), urlSafe);
                 let v2 = b64DecodeVal(strByteAt(input, idx + 2), urlSafe);
                 let v3 = b64DecodeVal(strByteAt(input, idx + 3), urlSafe);
                 if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0) {
-                    cellSet(failed, true);
-                    cellSet(failMsg, "base64Decode: invalid character")
+                    cellSet(errCode, 1)
                 } else {
                     let triple = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
                     let op = cellGet(outPos);
                     arraySet(arr, op, (triple >>> 16) & 255);
                     arraySet(arr, op + 1, (triple >>> 8) & 255);
                     arraySet(arr, op + 2, triple & 255);
-                    cellSet(outPos, op + 3);
-                    cellSet(i, idx + 4)
-                }
+                    cellSet(outPos, op + 3)
+                };
+                cellSet(i, idx + 4)
             };
 
-            if (!cellGet(failed)) {
+            if (cellGet(errCode) == 0) {
                 let rem = dataLen - cellGet(i);
                 if (rem == 2) {
                     let idx = cellGet(i);
                     let v0 = b64DecodeVal(strByteAt(input, idx), urlSafe);
                     let v1 = b64DecodeVal(strByteAt(input, idx + 1), urlSafe);
                     if (v0 < 0 || v1 < 0) {
-                        cellSet(failed, true);
-                        cellSet(failMsg, "base64Decode: invalid character")
+                        cellSet(errCode, 1)
                     } else if ((v1 & 15) != 0) {
-                        cellSet(failed, true);
-                        cellSet(failMsg, "base64Decode: non-canonical trailing bits")
+                        cellSet(errCode, 2)
                     } else {
                         let op = cellGet(outPos);
                         arraySet(arr, op, ((v0 << 2) | (v1 >>> 4)) & 255);
@@ -379,11 +446,9 @@ def base64DecodeBytesCore(input: String, urlSafe: Bool, allowUnpadded: Bool): Re
                     let v1 = b64DecodeVal(strByteAt(input, idx + 1), urlSafe);
                     let v2 = b64DecodeVal(strByteAt(input, idx + 2), urlSafe);
                     if (v0 < 0 || v1 < 0 || v2 < 0) {
-                        cellSet(failed, true);
-                        cellSet(failMsg, "base64Decode: invalid character")
+                        cellSet(errCode, 1)
                     } else if ((v2 & 3) != 0) {
-                        cellSet(failed, true);
-                        cellSet(failMsg, "base64Decode: non-canonical trailing bits")
+                        cellSet(errCode, 2)
                     } else {
                         let op = cellGet(outPos);
                         arraySet(arr, op, ((v0 << 2) | (v1 >>> 4)) & 255);
@@ -391,49 +456,51 @@ def base64DecodeBytesCore(input: String, urlSafe: Bool, allowUnpadded: Bool): Re
                         cellSet(outPos, op + 2)
                     }
                 } else if (rem != 0) {
-                    cellSet(failed, true);
-                    cellSet(failMsg, "base64Decode: invalid trailing quantum")
+                    cellSet(errCode, 3)
                 } else ()
             } else ();
 
-            if (cellGet(failed)) Err(cellGet(failMsg))
+            let ec = cellGet(errCode);
+            if (ec == 1) Err("base64Decode: invalid character")
+            else if (ec == 2) Err("base64Decode: non-canonical trailing bits")
+            else if (ec == 3) Err("base64Decode: invalid trailing quantum")
             else Ok(MkBytes(arr, cellGet(outPos)))
         }
     }
 }
 
 /// Encode binary `Bytes` using standard Base64 (RFC 4648 Section 4, `+`/`/` with `=` padding).
-pub def base64EncodeBytes(bs: Bytes): String = base64EncodeBytesCore(bs, false, true)
+pub verified def base64EncodeBytes(bs: Bytes): String = base64EncodeBytesCore(bs, false, true)
 
 /// Decode standard Base64 (RFC 4648 Section 4) into binary-safe `Bytes`.
-pub def base64DecodeBytes(input: String): Result Bytes String = base64DecodeBytesCore(input, false, false)
+pub verified def base64DecodeBytes(input: String): Result Bytes String = base64DecodeBytesCore(input, false, false)
 
 /// Encode a `String` using standard Base64 (RFC 4648 Section 4).
-pub def base64Encode(input: String): String = base64EncodeBytes(bytesFromString(input))
+pub verified def base64Encode(input: String): String = base64EncodeBytes(bytesFromString(input))
 
 /// Decode standard Base64 (RFC 4648 Section 4) into a `String`.
-pub def base64Decode(input: String): Result String String = match base64DecodeBytes(input) {
+pub verified def base64Decode(input: String): Result String String = match base64DecodeBytes(input) {
     Ok(bs) -> Ok(bytesToString(bs)),
     Err(e) -> Err(e),
 }
 
 /// Encode binary `Bytes` using URL-safe Base64 (RFC 4648 Section 5, `-`/`_` with `=` padding).
-pub def base64UrlEncodeBytes(bs: Bytes): String = base64EncodeBytesCore(bs, true, true)
+pub verified def base64UrlEncodeBytes(bs: Bytes): String = base64EncodeBytesCore(bs, true, true)
 
 /// Encode binary `Bytes` using URL-safe Base64 without `=` padding (RFC 4648 Section 5 / JWT).
-pub def base64UrlEncodeBytesNoPad(bs: Bytes): String = base64EncodeBytesCore(bs, true, false)
+pub verified def base64UrlEncodeBytesNoPad(bs: Bytes): String = base64EncodeBytesCore(bs, true, false)
 
 /// Decode URL-safe Base64 (RFC 4648 Section 5, accepting padded or unpadded) into binary-safe `Bytes`.
-pub def base64UrlDecodeBytes(input: String): Result Bytes String = base64DecodeBytesCore(input, true, true)
+pub verified def base64UrlDecodeBytes(input: String): Result Bytes String = base64DecodeBytesCore(input, true, true)
 
 /// Encode a `String` using URL-safe Base64 with `=` padding.
-pub def base64UrlEncode(input: String): String = base64UrlEncodeBytes(bytesFromString(input))
+pub verified def base64UrlEncode(input: String): String = base64UrlEncodeBytes(bytesFromString(input))
 
 /// Encode a `String` using URL-safe Base64 without `=` padding.
-pub def base64UrlEncodeNoPad(input: String): String = base64UrlEncodeBytesNoPad(bytesFromString(input))
+pub verified def base64UrlEncodeNoPad(input: String): String = base64UrlEncodeBytesNoPad(bytesFromString(input))
 
 /// Decode URL-safe Base64 (accepting padded or unpadded) into a `String`.
-pub def base64UrlDecode(input: String): Result String String = match base64UrlDecodeBytes(input) {
+pub verified def base64UrlDecode(input: String): Result String String = match base64UrlDecodeBytes(input) {
     Ok(bs) -> Ok(bytesToString(bs)),
     Err(e) -> Err(e),
 }

@@ -89,5 +89,18 @@ def main(): Void = {
     let nulRound = match base64DecodeBytes(base64EncodeBytes(abcDig)) { Ok(bs) -> hexEncodeBytes(bs), Err(e) -> "ERR:" + e };
     assertEq("b64_nul_roundtrip", sha256Hex("abc"), nulRound);
 
+    // 7. Boundary & contract checks (out-of-bounds bytesGet, empty inputs, base64/hex edge cases)
+    assertEq("bytes_get_oob_neg", "0", intToStr(bytesGet(abcDig, -1)));
+    assertEq("bytes_get_oob_hi", "0", intToStr(bytesGet(abcDig, 32)));
+    assertEq("bytes_repeat_neg", "0", intToStr(bytesLen(bytesRepeat(0xff, -5))));
+    assertEq("b64_dec_empty", "0", intToStr(match base64DecodeBytes("") { Ok(bs) -> bytesLen(bs), Err(_) -> -1 }));
+    assertTrue("b64_dec_rem1_err", match base64DecodeBytes("QQ==") { Ok(_) -> true, Err(_) -> false });
+    assertTrue("b64_url_rem1_err", match base64UrlDecodeBytes("A") { Ok(_) -> false, Err(_) -> true });
+    assertTrue("b64_dec_rem3_noncanon", match base64DecodeBytes("Zm9=") { Ok(_) -> false, Err(_) -> true });
+    assertEq("b64_1byte", "AA==", base64EncodeBytes(bytesRepeat(0, 1)));
+    assertEq("b64_2byte", "AAE=", match hexDecodeBytes("0001") { Ok(bs) -> base64EncodeBytes(bs), Err(_) -> "" });
+    assertTrue("ct_eq_empty", constantTimeEq("", ""));
+    assertTrue("ct_eq_bytes_empty", constantTimeEqBytes(bytesRepeat(0, 0), bytesRepeat(1, 0)));
+
     printLn("crypto: all tests passed")
 }
