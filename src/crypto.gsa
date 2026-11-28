@@ -86,24 +86,29 @@ pub verified def bytesRepeat(byteVal: Int, count: Int): Bytes = {
     MkBytes(arr, n)
 }
 
+verified def constantTimeEqLoop(a: Bytes, b: Bytes, la: Int): Bool
+    requires la >= 0
+= {
+    let diff = cellNew(0);
+    let i = cellNew(0);
+    while (cellGet(i) < la)
+        invariant 0 <= cellGet(i) && cellGet(i) <= la
+        decreases la - cellGet(i)
+    {
+        let idx = cellGet(i);
+        cellSet(diff, cellGet(diff) | (bytesGet(a, idx) ^ bytesGet(b, idx)));
+        cellSet(i, idx + 1)
+    };
+    cellGet(diff) == 0
+}
+
 /// Constant-time equality on `Bytes` buffers.
 pub verified def constantTimeEqBytes(a: Bytes, b: Bytes): Bool = {
     let la = bytesLen(a);
     let lb = bytesLen(b);
-    if (la != lb) false
-    else {
-        let diff = cellNew(0);
-        let i = cellNew(0);
-        while (cellGet(i) < la)
-            invariant 0 <= cellGet(i) && cellGet(i) <= la
-            decreases la - cellGet(i)
-        {
-            let idx = cellGet(i);
-            cellSet(diff, cellGet(diff) | (bytesGet(a, idx) ^ bytesGet(b, idx)));
-            cellSet(i, idx + 1)
-        };
-        cellGet(diff) == 0
-    }
+    let same = if (la != lb) false else constantTimeEqLoop(a, b, la);
+    assert(same ==> la == lb);
+    same
 }
 
 /// Constant-time string comparison to avoid timing side channels when verifying hex/Base64 MACs.
