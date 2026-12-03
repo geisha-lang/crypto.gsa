@@ -1,6 +1,6 @@
-# crypto.gsa (`geisha-lang/crypto.gsa`)
+# crypto.sdr (`sidra-lang/crypto.sdr`)
 
-Pure-Geisha cryptographic primitives and binary/text encodings, portable across `native` (Linux / macOS / Windows), `wasm32`, and `js` with zero C FFI dependencies.
+Pure-Sidra cryptographic primitives and binary/text encodings, portable across `native` (Linux / macOS / Windows), `wasm32`, and `js` with zero C FFI dependencies.
 
 ## Features
 
@@ -12,27 +12,27 @@ Pure-Geisha cryptographic primitives and binary/text encodings, portable across 
 
 ## Usage
 
-Add to your `geisha.toml`:
+Add to your `sidra.toml`:
 
 ```toml
 [deps]
-crypto = { git = "github.com/geisha-lang/crypto.gsa", version = "0.1.0" }
+crypto = { git = "github.com/sidra-lang/crypto.sdr", version = "0.1.0" }
 ```
 
-```geisha
+```sidra
 use crypto.{sha256Hex, hmacSha256Hex, base64Encode, base64UrlEncodeNoPad, hexEncode}
 
 def main(): Void = {
     printLn(sha256Hex("abc"));
     printLn(hmacSha256Hex("key", "The quick brown fox jumps over the lazy dog"));
-    printLn(base64Encode("Hello, Geisha!"))
+    printLn(base64Encode("Hello, Sidra!"))
 }
 ```
 
 ## Development
 
 ```sh
-geisha check
-geisha doc crypto
-geisha test
+sidra check
+sidra doc crypto
+sidra test
 ```

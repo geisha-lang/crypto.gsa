@@ -1,4 +1,4 @@
-// Pure-Geisha cryptographic primitives & binary/text encodings (`crypto`).
+// Pure-Sidra cryptographic primitives & binary/text encodings (`crypto`).
 // Includes binary-safe `Bytes`, SHA-256, HMAC-SHA256 (RFC 2104), constant-time comparison,
 // Hex (RFC 4648), and Base64 / Base64URL (RFC 4648). Portable across native
 // (Linux/macOS/Windows), wasm32, and JS targets with zero C FFI dependencies.
@@ -74,7 +74,7 @@ verified def bytesToStringArr(arr: MutArray Int, n: Int): String = {
     bufToString(out)
 }
 
-/// Convert a `Bytes` buffer into a `String` (note: Geisha strings are NUL-terminated; use `Bytes` for binary data containing `0x00`).
+/// Convert a `Bytes` buffer into a `String` (note: Sidra strings are NUL-terminated; use `Bytes` for binary data containing `0x00`).
 pub verified def bytesToString(bs: Bytes): String = match bs {
     MkBytes(arr, n) -> bytesToStringArr(arr, n),
 }
